@@ -31,20 +31,36 @@ elif mode == "mac":
 '''))
     path = src / "MacMaintenance.swift"
     s = path.read_text()
-    s = s[:s.index("        let alert = NSAlert()")] + '''
+    s = s[:s.index("        let alert = NSAlert()")] + r'''
         let remove = true
         let purge = CommandLine.arguments.last == "purge"
         precondition(["keep", "purge"].contains(CommandLine.arguments.last ?? ""))
         print("Runner invoking actual maintenance, purge: \(purge)")
 ''' + s[s.index("        busy = true"):]
-    s = s[:s.index("        let alert = NSAlert()")] + '''
+    s = s[:s.index("        let alert = NSAlert()")] + r'''
         print("Maintenance failed: \(detail)")
         exit(2)
     }
 
 ''' + s[s.index("    private static func restore()"):]
     path.write_text(s)
-elif mode == "check-linux":
+elif mode == "check-image":
+    original, = Path("target/linux-appimage").glob("*.AppImage")
+    for choice in ("keep","purge"):
+        home = Path(tempfile.mkdtemp())
+        profile = home / ".config/rustyfiles"
+        profile.mkdir(parents=True)
+        image = home / "rustyfiles.AppImage"
+        shutil.copy2(original, image)
+        (profile/"settings.toml").write_text("# sentinel")
+        (profile/"mine.txt").touch()
+        env = dict(os.environ, APPIMAGE_EXTRACT_AND_RUN="1", RF_CI_DISPOSABLE="yes", HOME=str(home),
+                   XDG_CONFIG_HOME=str(home/".config"), XDG_DATA_HOME=str(home/".local/share"), XDG_CACHE_HOME=str(home/".cache"))
+        run(image,choice,env=env)
+        assert not image.exists() and (profile/"mine.txt").exists()
+        assert (profile/"settings.toml").exists() == (choice == "keep")
+        print("PASS AppImage", choice)
+elif mode in ("check-linux","check-rpm"):
     deb, = Path("target/linux-deb").glob("*.deb")
     assert not Path("/usr/bin/rustyfiles").exists()
     for choice in ("keep", "purge"):
@@ -61,7 +77,13 @@ elif mode == "check-linux":
         env = ["sudo", "env", f"HOME={home}", f"XDG_CONFIG_HOME={home}/.config",
                f"XDG_DATA_HOME={home}/.local/share", f"XDG_CACHE_HOME={home}/.cache",
                "RF_CI_DISPOSABLE=yes", "/usr/bin/rustyfiles"]
-        run("sudo", "apt-get", "install", "--no-install-recommends", "-y", str(deb.resolve()))
+        if mode == "check-rpm":
+            package, = Path("target/linux-rpm/rpmbuild/RPMS").glob("*/*.rpm")
+            # The equivalent shared libraries are installed via apt in the preceding job step.
+            run("sudo","rpm","--nodeps","-i",package)
+            env[2] = "HOME=/root"
+        else:
+            run("sudo", "apt-get", "install", "--no-install-recommends", "-y", str(deb.resolve()))
         for action in ("repair", choice):
             auto.write_text("[Desktop Entry]\nName=rustyfiles\nIcon=rustyfiles\nExec=/usr/bin/rustyfiles\n")
             mime.write_text("[Default Applications]\ninode/directory=rustyfiles.desktop;other.desktop;\ntext/plain=test.desktop;\n")
@@ -76,8 +98,10 @@ elif mode == "check-linux":
         assert not Path("/usr/share/applications/rustyfiles.desktop").exists()
         status = subprocess.run(["dpkg-query","-W","-f=" + "$" + "{db:Status-Status}","rustyfiles"],capture_output=True,text=True)
         assert status.stdout.strip() != "installed"
-        print(f"PASS Debian repair and {choice}", flush=True)
-elif mode == "check-mac":
+        if mode == "check-rpm":
+            assert subprocess.run(["sudo","rpm","-q","rustyfiles"]).returncode != 0
+        print(f"PASS {mode} repair and {choice}", flush=True)
+elif mode in ("check-mac","check-brew"):
     home = Path.home()
     profile = home / "Library/Application Support/rustyfiles"
     profile.mkdir(parents=True, exist_ok=True)
@@ -85,7 +109,11 @@ elif mode == "check-mac":
     app.parent.mkdir(exist_ok=True)
     assert not app.exists()
     for choice in ("keep","purge"):
-        run("ditto", "macos/build/rustyfiles.app", app)
+        if mode == "check-brew":
+            run("brew","install","--cask","--appdir="+str(app.parent),"rfchecks/local/rustyfiles")
+            run("brew","list","--cask","rustyfiles")
+        else:
+            run("ditto", "macos/build/rustyfiles.app", app)
         run("codesign","--verify","--deep",app)
         run("defaults","write","com.rustyfiles.mac","rfTrial","-string","sentinel")
         run("defaults","write","-g","NSFileViewer","-string","com.rustyfiles.mac")
@@ -101,6 +129,8 @@ elif mode == "check-mac":
         assert ("sentinel" in prefs.stdout) == (choice == "keep")
         viewer = subprocess.run(["defaults","read","-g","NSFileViewer"],capture_output=True,text=True)
         assert "com.rustyfiles.mac" not in viewer.stdout
-        print(f"PASS macOS bundle and profile {choice}",flush=True)
+        if mode == "check-brew":
+            assert subprocess.run(["brew","list","--cask","rustyfiles"]).returncode != 0
+        print(f"PASS {mode} bundle and profile {choice}",flush=True)
 else:
     sys.exit("Unknown job")

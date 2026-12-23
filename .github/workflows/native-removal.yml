@@ -19,7 +19,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 50
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - run: |
@@ -37,12 +37,37 @@ jobs:
           bash macos/build.sh debug
       - name: Move two installed app bundles to Trash
         run: python3 native-check.py check-mac
+      - name: Install a local test cask and verify Homebrew removal
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_ANALYTICS: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+        run: |
+          tap="$(brew --repository)/Library/Taps/rfchecks/homebrew-local"
+          mkdir -p "$tap/Casks"
+          ditto -c -k --keepParent macos/build/rustyfiles.app "$RUNNER_TEMP/rustyfiles.zip"
+          checksum="$(shasum -a 256 "$RUNNER_TEMP/rustyfiles.zip" | cut -d ' ' -f1)"
+          cat > "$tap/Casks/rustyfiles.rb" <<EOF
+          cask "rustyfiles" do
+            version "1.3.4"
+            sha256 "$checksum"
+            url "file://$RUNNER_TEMP/rustyfiles.zip"
+            name "rustyfiles"
+            desc "Disposable build"
+            homepage "https://github.com/gelenmedya/rustyfiles"
+            app "rustyfiles.app"
+          end
+          EOF
+          git -C "$tap" init -q
+          git -C "$tap" add Casks/rustyfiles.rb
+          git -C "$tap" -c user.name=CI -c user.email=ci@example.org commit -qm "Local runner build"
+          python3 native-check.py check-brew
   linux:
     if: github.repository == 'thomkr01/rustyfiles'
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - run: |
@@ -56,3 +81,15 @@ jobs:
           bash packaging/linux/build-deb.sh
       - name: Install, repair and remove twice with dpkg
         run: python3 native-check.py check-linux
+      - name: Exercise the RPM package on the same disposable machine
+        if: success() || failure()
+        run: |
+          sudo apt-get install -y rpm
+          bash packaging/linux/build-rpm.sh
+          python3 native-check.py check-rpm
+      - name: Exercise the AppImage runtime and the actual trash operation
+        if: success() || failure()
+        run: |
+          sudo apt-get install -y squashfs-tools desktop-file-utils
+          bash packaging/linux/build-appimage.sh
+          python3 native-check.py check-image

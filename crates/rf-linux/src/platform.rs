@@ -4688,6 +4688,19 @@ pub mod recycle {
         empty_in(trash().as_ref())
     }
 
+    pub fn empty_verified(_confirm: bool) -> rf_core::recycle_bin::EmptyReport {
+        struct LinuxTrash(Option<Trash>);
+        impl rf_core::recycle_bin::EmptyBackend for LinuxTrash {
+            fn count(&self) -> anyhow::Result<u64> {
+                info_in(self.0.as_ref()).map(|(count, _)| count)
+            }
+            fn empty(&self) -> anyhow::Result<()> {
+                empty_in(self.0.as_ref())
+            }
+        }
+        rf_core::recycle_bin::empty_through(&LinuxTrash(trash()))
+    }
+
     fn info_in(trash: Option<&Trash>) -> anyhow::Result<(u64, u64)> {
         let items = list_in(trash)?;
         Ok((items.len() as u64, items.iter().map(|i| i.size).sum()))

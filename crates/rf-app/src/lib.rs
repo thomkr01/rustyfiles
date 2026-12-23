@@ -1140,6 +1140,11 @@ pub(crate) fn start_mark(step: &str) {
 }
 
 pub fn main() {
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(installer::maintenance::ARG)) {
+        installer::maintenance::run();
+        return;
+    }
     // Only the Dock's fixed switch takes this value. Remove it before starting any other process.
     #[cfg(windows)]
     let island_select = if std::env::args().nth(1).as_deref() == Some(dock::hyperisland::open::SELECT_ARG) {

@@ -1,4 +1,5 @@
 name: Intel Mac uninstall checks
+run-name: Uninstall checks for PR 5245 at 25f4efa8
 on:
   push:
     branches: [codex/check-mac-intel]

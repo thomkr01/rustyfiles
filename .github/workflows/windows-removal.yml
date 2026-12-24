@@ -1,4 +1,5 @@
 name: Windows packaged removal checks
+run-name: Uninstall checks for PR 5245 at 25f4efa8
 on:
   push:
     branches: [codex/check-windows-uninstall]

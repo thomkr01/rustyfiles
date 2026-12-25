@@ -142,6 +142,11 @@ pub fn give_back_folders(classes_root: &str) -> windows_registry::Result<()> {
             // (the default verb was that program's choice too: Windows' own takes over with it)
             (default, open) = (String::new(), String::new());
         }
+        // A later choice of file manager must survive turning ours off (issue 5543).
+        let auto = if class == "Directory" { backup.get_string("AutoDirectory").ok() } else { None };
+        if auto.as_ref().is_some_and(|saved| verb_command(classes_root, r"Directory\shell\open").as_ref() != Some(saved)) {
+            continue;
+        }
         let shell = base.create(format!(r"{class}\shell"))?;
         if shell.get_string("").is_ok_and(|v| v == "open") {
             if default.is_empty() { shell.remove_value("")?; } else { shell.set_string("", &default)?; }

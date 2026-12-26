@@ -48,6 +48,8 @@ fn clean_list(path: &Path) -> Result<()> {
 }
 
 pub(crate) fn restore(current: Option<&str>) -> Result<()> {
+    crate::dbus::filemanager1::remove_service();
+    crate::dbus::filemanager1::sync_registration(false);
     let saved = backup()?;
     let config = dirs::config_dir().context("XDG_CONFIG_HOME")?;
     let apps = dirs::data_dir().context("XDG_DATA_HOME")?.join("applications");

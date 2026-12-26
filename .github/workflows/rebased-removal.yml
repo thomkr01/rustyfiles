@@ -1,5 +1,5 @@
 name: Native uninstall checks
-run-name: Uninstall checks for PR 5245 at 5ba144a7
+run-name: Uninstall checks for PR 5245 at 65aa1967
 on:
   push:
     branches: [codex/check-rebased-uninstall]

@@ -111,7 +111,13 @@ elif mode in ("check-mac","check-brew"):
     for choice in ("keep","purge"):
         if mode == "check-brew":
             run("brew","install","--cask","--appdir="+str(app.parent),"rfchecks/local/rustyfiles")
-            run("brew","list","--cask","rustyfiles")
+            cask = Path(subprocess.check_output(["brew", "--caskroom"],text=True).strip()) / "rustyfiles"
+            receipt = cask / ".metadata/INSTALL_RECEIPT.json"
+            assert receipt.is_file(), receipt
+            def installed():
+                names = subprocess.check_output(["brew", "list", "--cask", "-1"],text=True).splitlines()
+                return any(name.split("/")[-1] == "rustyfiles" for name in names)
+            assert installed(), "cask missing before removal"
         else:
             run("ditto", "macos/build/rustyfiles.app", app)
         run("codesign","--verify","--deep",app)
@@ -130,7 +136,10 @@ elif mode in ("check-mac","check-brew"):
         viewer = subprocess.run(["defaults","read","-g","NSFileViewer"],capture_output=True,text=True)
         assert "com.rustyfiles.mac" not in viewer.stdout
         if mode == "check-brew":
-            assert subprocess.run(["brew","list","--cask","rustyfiles"]).returncode != 0
+            assert not receipt.exists(), "Homebrew receipt left behind"
+            assert not installed(), "Homebrew still lists rustyfiles"
+            assert not (cask / "1.3.4").exists(), "cask version left behind"
+            print("Verified Homebrew receipt, version and listing removed", flush=True)
         print(f"PASS {mode} bundle and profile {choice}",flush=True)
 else:
     sys.exit("Unknown job")

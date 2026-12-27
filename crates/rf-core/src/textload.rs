@@ -49,14 +49,31 @@ pub fn detect(head: &[u8]) -> (&'static Encoding, usize) {
     if utf8_valid_prefix(head) {
         return (UTF_8, 0);
     }
+    (guess(head), 0)
+}
+
+/// Whether a whole file is in an old code page although only its last letters are no UTF-8 ("araç", whose "ç" looks like a letter
+/// that was cut). One with UTF-8 letters before them is UTF-8, and really cut.
+fn old_end(bytes: &[u8]) -> bool {
+    std::str::from_utf8(bytes).is_err_and(|e| e.error_len().is_none() && bytes[..e.valid_up_to()].is_ascii())
+}
+
+/// The old code page `bytes` are most likely in.
+fn guess(bytes: &[u8]) -> &'static Encoding {
     let mut d = chardetng::EncodingDetector::new();
-    d.feed(head, true);
-    (d.guess(*LOCALE_TLD.read(), true), 0)
+    d.feed(bytes, true);
+    d.guess(*LOCALE_TLD.read(), true)
 }
 
 /// Baytları tanınan kodlamayla çözer.
 pub fn detect_and_decode(bytes: &[u8]) -> (String, &'static str) {
-    let (enc, bom) = detect(&bytes[..bytes.len().min(SNIFF)]);
+    let head = &bytes[..bytes.len().min(SNIFF)];
+    let (mut enc, bom) = detect(head);
+    // A beginning in plain English letters is right in every code page, so it says nothing about the letters further on: an old log
+    // or subtitle whose first "ş" came late showed a � for each of them.
+    if head.len() < bytes.len() && head.is_ascii() && enc == UTF_8 && std::str::from_utf8(bytes).is_err() || head.len() == bytes.len() && old_end(bytes) {
+        enc = guess(bytes);
+    }
     let (s, _) = enc.decode_without_bom_handling(&bytes[bom..]);
     (s.into_owned(), enc.name())
 }
@@ -84,7 +101,10 @@ impl TextFile {
         let len = file.metadata()?.len();
         let mut head = vec![0u8; SNIFF.min(len as usize)];
         file.read_exact(&mut head)?;
-        let (enc, bom) = detect(&head);
+        let (mut enc, bom) = detect(&head);
+        if head.len() as u64 == len && enc == UTF_8 && old_end(&head) {
+            enc = guess(&head);
+        }
         Ok(TextFile {
             path: path.to_path_buf(),
             file,
@@ -174,21 +194,49 @@ impl TextFile {
         if self.is_indexed() && n > 1 && *s.last().unwrap() >= self.len { n - 1 } else { n }
     }
 
+    fn line_bounds(&self, i: usize) -> Option<(u64, u64)> {
+        let s = self.starts.read();
+        let a = *s.get(i)?;
+        let b = match s.get(i + 1) {
+            Some(b) => *b,
+            None if self.is_indexed() => self.len,
+            None => return None,
+        };
+        Some((a, b))
+    }
+
+    /// A whole line for copying. The display's cached prefix can end in the middle of a character.
+    /// Decode in chunks so a file with no line breaks cannot make a copy allocate the size of the file.
+    pub fn line_for_copy(&self, i: usize, limit: usize) -> std::io::Result<Option<String>> {
+        let Some((mut from, to)) = self.line_bounds(i) else { return Ok(None) };
+        let mut buf = vec![0u8; (to - from).min(64 << 10) as usize];
+        let mut decoder = self.enc.new_decoder_without_bom_handling();
+        let mut line = String::new();
+        while from < to {
+            let n = (to - from).min(buf.len() as u64) as usize;
+            read_at(&self.file, &mut buf[..n], from)?;
+            from += n as u64;
+            line.reserve(decoder.max_utf8_buffer_length(n).unwrap());
+            let (_, read, _) = decoder.decode_to_string(&buf[..n], &mut line, from == to);
+            debug_assert_eq!(read, n);
+            // A final CRLF is removed here and accounted for by the selection when it joins the lines.
+            if line.len() > limit.saturating_add(2) {
+                return Err(std::io::ErrorKind::FileTooLarge.into());
+            }
+        }
+        line.truncate(line.trim_end_matches(['\n', '\r']).len());
+        if line.len() > limit {
+            return Err(std::io::ErrorKind::FileTooLarge.into());
+        }
+        Ok(Some(line))
+    }
+
     /// `i`. satır (satır sonu olmadan); dizinlenmemişse None.
     pub fn line(&self, i: usize) -> Option<String> {
         if let Some(s) = self.cache.lock().get(&i) {
             return Some(s.clone());
         }
-        let (a, b) = {
-            let s = self.starts.read();
-            let a = *s.get(i)?;
-            let b = match s.get(i + 1) {
-                Some(b) => *b,
-                None if self.is_indexed() => self.len,
-                None => return None,
-            };
-            (a, b)
-        };
+        let (a, b) = self.line_bounds(i)?;
         let mut buf = vec![0u8; (b - a).min(1 << 20) as usize];
         read_at(&self.file, &mut buf, a).ok()?;
         let (s, _) = self.enc.decode_without_bom_handling(&buf);
@@ -264,6 +312,35 @@ mod tests {
         let (s, enc) = detect_and_decode(&[0xFE, 0xFD, 0xF0, 0x20, 0x61]);
         assert_eq!(s, "şığ a");
         assert_eq!(enc, "windows-1254");
+    }
+
+    #[test]
+    fn old_letters_far_into_a_text_are_read_too() {
+        let mut bytes = "2026-12-27 12:00 started\r\n".repeat(4000).into_bytes();
+        bytes.extend_from_slice(b"\xfe\xfd\xf0 a\r\n");
+        let (s, enc) = detect_and_decode(&bytes);
+        assert!(s.ends_with("şığ a\r\n"), "{:?}", &s[s.len() - 12..]);
+        assert_eq!(enc, "windows-1254");
+        // UTF-8 that begins the same way stays UTF-8, also with one letter cut in half at the end
+        let mut utf8 = "plain\n".repeat(20_000) + "çay ve şeker";
+        utf8.push('ş');
+        assert_eq!(detect_and_decode(utf8.as_bytes()), (utf8.clone(), "UTF-8"));
+    }
+
+    #[test]
+    fn an_old_letter_at_the_very_end_is_read_too() {
+        // "ç" and "é" there look like the first byte of a UTF-8 letter that was cut
+        let path = std::env::temp_dir().join(format!("rf-textload-end-{}.txt", std::process::id()));
+        for (bytes, text) in [(&b"kitap ve ara\xe7"[..], "kitap ve araç"), (b"un caf\xe9", "un café")] {
+            assert_eq!(detect_and_decode(bytes).0, text);
+            std::fs::write(&path, bytes).unwrap();
+            let f = TextFile::open(&path).unwrap();
+            f.index_all();
+            assert_eq!(f.line(0).as_deref(), Some(text));
+        }
+        let _ = std::fs::remove_file(&path);
+        // a UTF-8 text that was cut inside its last letter stays UTF-8
+        assert_eq!(detect_and_decode(&"çay ve ş".as_bytes()[..9]).1, "UTF-8");
     }
 
     #[test]

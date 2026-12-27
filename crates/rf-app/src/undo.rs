@@ -231,6 +231,20 @@ mod tests {
     }
 
     #[test]
+    fn only_items_that_moved_take_their_tags_along() {
+        let dir = std::env::temp_dir().join(format!("rf-undo-arrived-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pair = |a: &str, b: &str| (dir.join(a), dir.join(b));
+        for name in ["moved to", "stayed", "taken", "taken to"] {
+            std::fs::write(dir.join(name), name).unwrap();
+        }
+        let pairs = vec![pair("moved", "moved to"), pair("stayed", "stayed to"), pair("taken", "taken to"), pair("gone", "gone to")];
+        assert_eq!(super::arrived(pairs), [pair("moved", "moved to")]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn the_undo_button_of_a_card_needs_its_own_record_on_top_of_the_stack() {
         let made = PathBuf::from(r"C:\rf-test-card\made.bin");
         let copy = UndoOp::Transferred { kind: Transfer::Copy, pairs: vec![(PathBuf::from(r"C:\rf-test-card\src.bin"), made.clone())] };
@@ -281,22 +295,53 @@ pub(crate) fn reversed(pairs: &[(String, String)]) -> Vec<(String, String)> {
 }
 
 fn rename_batch(title: &str, dir: PathBuf, pairs: Vec<(String, String)>, cx: &mut App) {
-    crate::status_center::start(cx, format!("{title} {}", crate::i18n::items(pairs.len())), move |_| {
-        let (_, errors) = crate::bulk_rename::rename_all(&dir, &pairs);
-        anyhow::ensure!(errors.is_empty(), "{}", errors.join("\n"));
-        Ok(true)
+    start_rename(cx, format!("{title} {}", crate::i18n::items(pairs.len())), move |_| {
+        let (done, errors) = crate::bulk_rename::rename_all(&dir, &pairs);
+        let r = if errors.is_empty() { Ok(true) } else { Err(anyhow::anyhow!(errors.join("\n"))) };
+        (crate::bulk_rename::in_folder(&dir, &done), r)
+    });
+}
+
+/// The pairs whose item is at its new place on the disk and no longer at its old one: what an Undo or a Redo that skips some of its
+/// items did move.
+pub(crate) fn arrived(pairs: Vec<(PathBuf, PathBuf)>) -> Vec<(PathBuf, PathBuf)> {
+    let there = |p: &PathBuf| std::fs::symlink_metadata(p).is_ok();
+    pairs.into_iter().filter(|(from, to)| there(to) && !there(from)).collect()
+}
+
+/// Runs renames and moves, the first time or by an Undo or a Redo. `work` gives back the (old, new) paths of what it renamed or moved:
+/// the tags follow those.
+pub(crate) fn start_rename(cx: &mut App, title: String, work: impl FnOnce(&rf_win::fileops::Tracker) -> (Vec<(PathBuf, PathBuf)>, anyhow::Result<bool>) + Send + 'static) {
+    let renamed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let done = renamed.clone();
+    crate::status_center::start_with(
+        cx,
+        title,
+        move |t| {
+            let (pairs, r) = work(&t);
+            *done.lock().unwrap() = pairs;
+            r
+        },
+        Some(Box::new(move |_, cx| {
+            let pairs = renamed.lock().unwrap();
+            crate::tags::renamed(cx, &pairs);
+            crate::places::pins_follow_batch(cx, &pairs);
+        })),
+    );
+}
+
+fn rename_one(title: &str, from: PathBuf, to: PathBuf, cx: &mut App) {
+    let name = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    start_rename(cx, format!("{title} {name}"), move |_| {
+        let r = rf_win::fileops::rename(&from, &name);
+        (if matches!(r, Ok(true)) { vec![(from, to)] } else { Vec::new() }, r)
     });
 }
 
 fn undo_op(op: UndoOp, cx: &mut App) {
     match op {
         UndoOp::RenamedAll { dir, pairs } => rename_batch(t!("Geri alınıyor: yeniden adlandırma →"), dir, reversed(&pairs), cx),
-        UndoOp::Renamed { from, to } => {
-            let name = from.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            crate::status_center::start(cx, format!("{} {name}", t!("Geri alınıyor: yeniden adlandırma →")), move |_| {
-                rf_win::fileops::rename(&to, &name)
-            });
-        }
+        UndoOp::Renamed { from, to } => rename_one(t!("Geri alınıyor: yeniden adlandırma →"), to, from, cx),
         UndoOp::Created { path } => crate::status_center::delete_ex(cx, vec![path], false, DeleteHistory::Ignore),
         UndoOp::CreatedAll { paths } => crate::status_center::delete_ex(cx, paths, false, DeleteHistory::Ignore),
         UndoOp::Transferred { kind: Transfer::Copy, pairs } => {
@@ -311,13 +356,16 @@ fn undo_op(op: UndoOp, cx: &mut App) {
         UndoOp::Recycled { pairs } => {
             let mut replay = RecycleReplay::default();
             let n = pairs.len();
-            crate::status_center::start(cx, format!("{} {}", t!("Geri dönüşüm kutusundan geri yükleniyor:"), crate::i18n::items(n)), move |t| {
+            let back = std::sync::Arc::new(Mutex::new(Vec::<PathBuf>::new()));
+            let came = back.clone();
+            crate::status_center::start_with(cx, format!("{} {}", t!("Geri dönüşüm kutusundan geri yükleniyor:"), crate::i18n::items(n)), move |t| {
                 // each item moved back by us, one at a time and cancellable (issue 571: the shell's verb could wait for ever)
                 let cancel = t.cancel.clone();
                 let r = rf_win::recycle::restore_moved(&pairs, &|| cancel.load(std::sync::atomic::Ordering::Relaxed));
                 // The shell can skip or rename a conflict without reporting the destination.
                 // Never redo a delete against the unrelated file occupying its old name.
                 let restored = !r.done.is_empty();
+                *came.lock() = r.done.iter().map(|(orig, _)| orig.clone()).collect();
                 replay.moved(r.done);
                 // an item whose old place is taken goes to the shell's restore, which asks what to do
                 if !r.taken.is_empty() {
@@ -329,11 +377,14 @@ fn undo_op(op: UndoOp, cx: &mut App) {
                 }
                 anyhow::ensure!(restored || !r.taken.is_empty() || r.gone == 0, t!("öğeler geri dönüşüm kutusunda bulunamadı"));
                 Ok(true)
-            });
+            }, Some(Box::new(move |_, cx| crate::places::pins_return(cx, &back.lock()))));
         }
         UndoOp::Flattened { dir, rec } => {
             let name = rf_core::history::display_name(&dir);
-            crate::status_center::start(cx, format!("{} {name}", t!("Geri alınıyor: düzleştirme →")), move |_| crate::ops::unflatten(&rec));
+            start_rename(cx, format!("{} {name}", t!("Geri alınıyor: düzleştirme →")), move |_| {
+                let r = crate::ops::unflatten(&rec);
+                (arrived(rec.moves.into_iter().map(|(old, new)| (new, old)).collect()), r)
+            });
         }
         UndoOp::Organized { rec } => crate::organizer::undo_run(rec, None, cx),
     }
@@ -344,12 +395,7 @@ pub fn redo(cx: &mut App) {
     let Some(op) = HISTORY.lock().begin(Replay::Redo) else { return };
     match op {
         UndoOp::RenamedAll { dir, pairs } => rename_batch(t!("Yineleniyor: yeniden adlandırma →"), dir, pairs, cx),
-        UndoOp::Renamed { from, to } => {
-            let name = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            crate::status_center::start(cx, format!("{} {name}", t!("Yineleniyor: yeniden adlandırma →")), move |_| {
-                rf_win::fileops::rename(&from, &name)
-            });
-        }
+        UndoOp::Renamed { from, to } => rename_one(t!("Yineleniyor: yeniden adlandırma →"), from, to, cx),
         UndoOp::Created { .. } | UndoOp::CreatedAll { .. } => {}
         UndoOp::Transferred { kind, pairs } => {
             // (under the names they had there: asked again, another answer would leave this record naming an item that is not there)
@@ -362,7 +408,10 @@ pub fn redo(cx: &mut App) {
         }
         UndoOp::Flattened { dir, rec } => {
             let name = rf_core::history::display_name(&dir);
-            crate::status_center::start(cx, format!("{} {name}", t!("Yineleniyor: düzleştirme →")), move |_| crate::ops::reflatten(&rec));
+            start_rename(cx, format!("{} {name}", t!("Yineleniyor: düzleştirme →")), move |_| {
+                let r = crate::ops::reflatten(&rec);
+                (arrived(rec.moves), r)
+            });
         }
         UndoOp::Organized { rec } => crate::organizer::redo_run(rec, cx),
     }

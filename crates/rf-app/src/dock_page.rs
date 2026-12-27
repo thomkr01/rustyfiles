@@ -118,12 +118,16 @@ pub(crate) enum Control {
     Calendar(fn(&Settings) -> &str, fn(&mut Settings, String)),
     /// A number from a short list (a dropdown): the islands' corner radius, the previews' size (issue 463).
     Pick(fn(&Settings) -> u8, fn(&mut Settings, u8), fn() -> Vec<(u8, String)>),
+    /// A wider number from a short list (a dropdown): the hover preview's close delay in ms (issue 6202).
+    PickU16(fn(&Settings) -> u16, fn(&mut Settings, u16), fn() -> Vec<(u16, String)>),
     /// A colour, `#RRGGBB`, or empty for the look's own: a few to click and one's own written in a window (as the accent colour).
     Color(fn(&Settings) -> &str, fn(&mut Settings, String)),
     /// Custom image path for the dock's Start button (Browse + Reset).
     StartIcon(fn(&Settings) -> &str, fn(&mut Settings, String)),
     /// A program's path (Browse + Reset).
     Program(fn(&Settings) -> &str, fn(&mut Settings, String)),
+    /// Custom left-island width in dock units (`0.0`: automatic; Reset returns to automatic).
+    LeftWidth(fn(&Settings) -> f32, fn(&mut Settings, f32)),
 }
 
 /// One setting of the page.
@@ -426,7 +430,7 @@ fn dock_rows() -> Vec<Entry> {
             Needs::Taskbar,
             L::Minimize2,
             t!("Küçültülen pencereler Dock'a doğru uçsun"),
-            Some(t!("Açıkken Windows küçültme ve geri getirme hareketini yine yapar: pencere, gizli görev çubuğundaki düğmesinin yerine doğru uçar. Kapalıyken bu hareket yapılmaz, çünkü varacağı yer ekranda görünmez.")),
+            Some(t!("Açıkken pencere küçülürken Dock'taki simgesine doğru uçar, geri gelirken oradan çıkar. Kapalıyken yalnızca solar.")),
             Control::Switch(|s| s.dock_minimize_flight, |s, v| s.dock_minimize_flight = v),
         ),
         e(
@@ -438,6 +442,16 @@ fn dock_rows() -> Vec<Entry> {
             t!("Adalar arasındaki boşlukta Dock menüsü"),
             Some(t!("Dock'un adaları arasındaki boşluğa ya da Dock ile ekranın kenarı arasındaki ince şeride sağ tıklayınca masaüstünün menüsü yerine Dock'un kendi menüsü açılır. Açıkken buralardaki sol tık ve tekerlek arkadaki pencereye ya da masaüstüne ulaşmaz; sürüklenen dosyalar yine arkadakine bırakılır.")),
             Control::Switch(|s| s.dock_gap_menu, |s, v| s.dock_gap_menu = v),
+        ),
+        e(
+            "dock-gap-click-at-once",
+            "dock_gap_click_at_once",
+            Dock,
+            dock,
+            L::Zap,
+            t!("İki simge arasına tıklayınca beklemeden aç"),
+            Some(t!("İki simge arasındaki boşluğa tıklamak yakındaki uygulamayı hemen açar. Kapalıyken Dock kısa bir an ikinci tıklamayı bekler, çünkü boşluğa çift tıklamak masaüstünü gösterir.")),
+            Control::Switch(|s| s.dock_gap_click_at_once, |s, v| s.dock_gap_click_at_once = v),
         ),
     ]
 }
@@ -549,6 +563,26 @@ fn look_rows() -> Vec<Entry> {
             t!("Yazı rengi"),
             Some(t!("Pencere başlıkları, saat ve adlar bu renkte, tam opak yazılır. Varsayılan: Dock'un kendi rengi.")),
             Control::Color(|s| s.dock_text_color.as_str(), |s, v| s.dock_text_color = v),
+        ),
+        e(
+            "dock-windows-font",
+            "dock_windows_font",
+            Look,
+            dock,
+            L::Type,
+            t!("Dock Windows'un yazı tipini kullansın"),
+            Some(t!("Dock, dosya yöneticisi için seçilen yazı tipini izlemez. Kapalıyken ikisi aynı yazı tipini kullanır.")),
+            Control::Switch(|s| s.dock_windows_font, |s, v| s.dock_windows_font = v),
+        ),
+        e(
+            "dock-active-accent",
+            "dock_active_accent",
+            Look,
+            dock,
+            L::Palette,
+            t!("Etkin uygulamanın çizgisinde vurgu rengi"),
+            Some(t!("Öndeki pencerenin simgesinin altındaki çizgi Windows'un vurgu rengiyle çizilir.")),
+            Control::Switch(|s| s.dock_active_accent, |s, v| s.dock_active_accent = v),
         ),
         e(
             "dock-magnify",
@@ -684,6 +718,16 @@ fn start_rows() -> Vec<Entry> {
             Control::Pick(|s| s.dock_left_centre_space, |s, v| s.dock_left_centre_space = v, left_centre_space_choices),
         ),
         e(
+            "dock-left-width",
+            "dock_left_width",
+            Start,
+            dock,
+            L::MoveHorizontal,
+            t!("Sol ada genişliği"),
+            Some(t!("Sol adanın sağ kenarını sürükleyerek ayarlanan genişlik; kenara çift tıklamak ya da buradan sıfırlamak otomatik genişliğe döndürür.")),
+            Control::LeftWidth(|s| s.dock_left_width, |s, v| s.dock_left_width = v),
+        ),
+        e(
             "dock-own-start",
             "dock_own_start",
             Start,
@@ -807,6 +851,16 @@ fn start_rows() -> Vec<Entry> {
             Control::Switch(|s| s.dock_search_hypersearch, |s, v| s.dock_search_hypersearch = v),
         ),
         e("dock-city-edit", "dock_weather_city", Start, dock, L::MapPin, t!("Hava durumu şehri"), None, Control::City(|s| s.dock_weather_city.as_str(), |s, v| s.dock_weather_city = v)),
+        e(
+            "dock-weather-colors",
+            "dock_weather_colors",
+            Start,
+            dock,
+            L::SunMoon,
+            t!("Renkli hava durumu"),
+            Some(t!("Sol adadaki hava durumu simgesini (güneş, ay, yağmur, kar) ve sıcaklık yazısını duruma ve sıcaklığa göre renklendirir.")),
+            Control::Switch(|s| s.dock_weather_colors, |s, v| s.dock_weather_colors = v),
+        ),
     ]
 }
 
@@ -823,7 +877,7 @@ fn apps_rows() -> Vec<Entry> {
             dock,
             L::Sparkles,
             t!("HyperIsland: ses, medya ve aygıtlar için açılan ada (deneysel)"),
-            Some(t!("Ses, parlaklık, kulaklık, şarj aleti, klavye dili ya da bir USB sürücü değişince orta ada büyüyüp bunu gösterir.")),
+            Some(t!("Ses, parlaklık, kulaklık, şarj aleti, klavye dili ya da bir USB sürücü değişince orta adanın üstünde bir kapsül belirip bunu gösterir.")),
             Control::Switch(|s| s.dock_hyperisland, |s, v| s.dock_hyperisland = v),
         ),
         e(
@@ -867,6 +921,16 @@ fn apps_rows() -> Vec<Entry> {
             Control::Pick(|s| s.dock_preview_size, |s, v| s.dock_preview_size = v, preview_choices),
         ),
         e(
+            "dock-preview-close-ms",
+            "dock_preview_close_ms",
+            Apps,
+            dock,
+            L::Timer,
+            t!("Önizleme kapanma gecikmesi"),
+            Some(t!("İmleç simgeden veya önizlemeden ayrıldıktan sonra önizlemenin ne kadar açık kalacağı.")),
+            Control::PickU16(|s| s.dock_preview_close_ms, |s, v| s.dock_preview_close_ms = v, preview_close_choices),
+        ),
+        e(
             "dock-preview-near",
             "dock_preview_near",
             Apps,
@@ -875,6 +939,16 @@ fn apps_rows() -> Vec<Entry> {
             t!("Önizlemeyi Dock'a yaklaştır"),
             Some(t!("Pencere önizlemeleri Dock'un hemen üstünde, büyüyen simgeye değmeden açılır. Kapalıyken diğer açılır pencereler kadar yukarıda durur.")),
             Control::Switch(|s| s.dock_preview_near, |s, v| s.dock_preview_near = v),
+        ),
+        e(
+            "dock-preview-controls",
+            "dock_preview_controls",
+            Apps,
+            dock,
+            L::Play,
+            t!("Önizlemede uygulama düğmeleri"),
+            Some(t!("Uygulamanın araç çubuğunu veya Windows medya denetimlerini gösterir. Araç çubuğu için sistem tepsisi açık olmalıdır. Uygulamayı yeniden başlatmanız gerekebilir.")),
+            Control::Switch(|s| s.dock_preview_controls, |s, v| s.dock_preview_controls = v),
         ),
         e(
             "dock-preview-middle-close",
@@ -893,8 +967,11 @@ fn apps_rows() -> Vec<Entry> {
             dock,
             L::CircleSlash,
             t!("Simgeye orta tıkla görevi sonlandır"),
-            Some(t!("Açıkken orta adada çalışan bir uygulamanın simgesine farenin orta tuşuyla (tekerlek) tıklamak, uygulama menüsündeki \"Görevi sonlandır\" gibi o uygulamanın görevini sormadan sonlandırır; kaydedilmemiş çalışma kaybolur. Kapalıyken ya da uygulama çalışmıyorken orta tıklama yeni bir örnek açar.")),
-            Control::Switch(|s| s.dock_middle_click_end_task, |s, v| s.dock_middle_click_end_task = v),
+            Some(t!("Açıkken orta adada çalışan bir uygulamanın simgesine farenin orta tuşuyla (tekerlek) tıklamak, uygulama menüsündeki \"Görevi sonlandır\" gibi o uygulamanın görevini sormadan sonlandırır; kaydedilmemiş çalışma kaybolur. Uygulama çalışmıyorsa yeni bir örnek açılır. Bunu açmak \"Dock simgesine orta tıklayınca uygulama kapansın\" anahtarını kapatır.")),
+            Control::Switch(|s| s.dock_middle_click_end_task, |s, v| {
+                s.dock_middle_click_end_task = v;
+                s.dock_middle_click_close &= !v;
+            }),
         ),
         e(
             "dock-app-menu",
@@ -913,8 +990,11 @@ fn apps_rows() -> Vec<Entry> {
             dock,
             L::X,
             t!("Dock simgesine orta tıklayınca uygulama kapansın"),
-            Some(t!("Dock'taki çalışan bir uygulamanın simgesine orta tıklamak (tekerlek), uygulama menüsündeki \"Pencereyi kapat\" gibi en son kullanılan penceresinin kapanmasını ister. Kapalıyken orta tıklama eskisi gibi yeni bir kopya başlatır.")),
-            Control::Switch(|s| s.dock_middle_click_close, |s, v| s.dock_middle_click_close = v),
+            Some(t!("Dock'taki çalışan bir uygulamanın simgesine orta tıklamak (tekerlek), uygulama menüsündeki \"Pencereyi kapat\" gibi en son kullanılan penceresinin kapanmasını ister. Bunu açmak \"Simgeye orta tıkla görevi sonlandır\" anahtarını kapatır; ikisi de kapalıyken orta tıklama yeni bir kopya başlatır.")),
+            Control::Switch(|s| s.dock_middle_click_close, |s, v| {
+                s.dock_middle_click_close = v;
+                s.dock_middle_click_end_task &= !v;
+            }),
         ),
         e(
             "dock-attention-bounce",
@@ -1109,6 +1189,16 @@ fn tray_rows() -> Vec<Entry> {
             Control::Switch(|s| s.dock_tray_two_rows, |s, v| s.dock_tray_two_rows = v),
         ),
         e(
+            "dock-tray-chevron-left",
+            "dock_tray_chevron_left",
+            Tray,
+            Needs::TrayHost,
+            L::ChevronUp,
+            t!("Gizli simge okunu sola al"),
+            Some(t!("Taşma okunu (^) sabitlenmiş tepsi simgelerinin sağından soluna taşır.")),
+            Control::Switch(|s| s.dock_tray_chevron_left, |s, v| s.dock_tray_chevron_left = v),
+        ),
+        e(
             "dock-own-cc",
             "dock_own_control_centre",
             Tray,
@@ -1178,6 +1268,16 @@ fn tray_rows() -> Vec<Entry> {
             t!("Ses ve medya tuşları rustyfiles'ın açılır penceresini göstersin"),
             Some(t!("Kabuk modunda klavyenin ses ve medya tuşları rustyfiles'ın açılır penceresiyle çalışır; onsuz bu tuşlar hiçbir şey yapmaz. Explorer'ın yanında bir şey değiştirmez.")),
             Control::Switch(|s| s.shell_volume_keys, |s, v| s.shell_volume_keys = v),
+        ),
+        e(
+            "dock-hide-volume-popup",
+            "dock_hide_volume_popup",
+            Tray,
+            dock,
+            L::VolumeOff,
+            t!("Windows'un ses penceresi açılmasın"),
+            Some(t!("Explorer'ın yanında ses tuşlarını rustyfiles alır ve sesi kendisi değiştirir; Windows'un ses göstergesi çıkmaz. HyperIsland açıksa ses düzeyini o gösterir. Yönetici olarak çalışan bir program öndeyken gösterge yine çıkar.")),
+            Control::Switch(|s| s.dock_hide_volume_popup, |s, v| s.dock_hide_volume_popup = v),
         ),
         e(
             "dock-own-cal",
@@ -1398,7 +1498,7 @@ fn glass_rows() -> Vec<Entry> {
             dock,
             L::Gauge,
             t!("Dock performans kipi"),
-            Some(t!("Dock hareket etmez ve cam yerine düz zeminle çizilir: bir oyun ekran kartını meşgul ederken daha az iş yapar.")),
+            Some(t!("Dock cam yerine düz zeminle çizilir; simgeler büyümez ve üzerlerine gelindiğinde köşeli bir vurgu gösterilir. Animasyonlar ve ekran kartının yükü azalır.")),
             Control::Switch(|s| s.dock_performance, |s, v| s.dock_performance = v),
         ),
     ]
@@ -1540,18 +1640,21 @@ pub(crate) fn opacity_slider(p: &Palette, s: &Settings, cx: &mut App) -> AnyElem
         .into_any_element()
 }
 
+/// The settings as the Dock's page shows them: while rustyfiles is the Windows shell the Dock is on whatever its switch says.
+pub(crate) fn as_the_dock_is(s: &Settings) -> std::borrow::Cow<'_, Settings> {
+    if shell_holds_dock_on() && !s.dock_enabled {
+        std::borrow::Cow::Owned(Settings { dock_enabled: true, ..s.clone() })
+    } else {
+        std::borrow::Cow::Borrowed(s)
+    }
+}
+
 /// The page: the intro, then the sections. A control that needs the dock is drawn dimmed and inert, with a line that says why;
 /// it is never left out, so it is found by the search and the user sees where it is. `size_slider` is the size row's slider, built by
 /// the caller (it needs the app's focus handles); without one the row shows the value.
 pub(crate) fn page(p: &Palette, s: &Settings, size_slider: Option<AnyElement>, side_card: Option<AnyElement>, opacity_slider: Option<AnyElement>) -> Vec<AnyElement> {
     let shell_holds_dock = shell_holds_dock_on();
-    let effective;
-    let s = if shell_holds_dock && !s.dock_enabled {
-        effective = Settings { dock_enabled: true, ..s.clone() };
-        &effective
-    } else {
-        s
-    };
+    let s = &*as_the_dock_is(s);
     let mut out: Vec<AnyElement> = vec![div().pb_1().text_sm().text_color(p.text_secondary).child(intro()).into_any_element()];
     let mut size_slider = size_slider;
     let mut side_card = side_card;
@@ -1732,6 +1835,9 @@ fn row(p: &Palette, s: &Settings, e: &Entry, slider: Option<AnyElement>, shell_h
                 d.child(reason_line(p, why))
             }
         })
+        .when(e.field == "dock_enabled" && parts::desktop_only_note(s).is_some(), |d| {
+            d.child(note_line(p, parts::desktop_only_note(s).unwrap(), false))
+        })
         .when(shell_holds_dock && e.field == "dock_enabled", |d| {
             d.child(note_line(p, t!("rustyfiles bu oturumda Windows kabuğu. Dock açık kalır, çünkü kapatılırsa görev çubuğu kalmaz. Explorer'a dönmek için kabuk modunu kapatıp yeniden oturum açın."), false))
         })
@@ -1815,9 +1921,11 @@ fn value_words(e: &Entry, s: &Settings) -> Option<String> {
         Control::Magnify(get, _) => label_of(magnify_choices(), get(s)),
         Control::MaximizedBackdrop(get, _) => label_of(maximized_backdrop_choices(), get(s)),
         Control::Pick(get, _, choices) => label_of(choices(), get(s)),
+        Control::PickU16(get, _, choices) => label_of(choices(), get(s)),
         Control::AppsWhere(get, _) => label_of(apps_where_choices(), get(s)),
         Control::Search(get, _) => label_of(search_choices(), get(s)),
         Control::Color(get, _) => Some(rf_win::accent::parse_hex(get(s)).map_or_else(|| t!("Varsayılan").to_string(), rf_win::accent::to_hex)),
+        Control::LeftWidth(get, _) => Some(left_width_label(get(s))),
         Control::City(..) | Control::Apps(..) | Control::Calendar(..) | Control::StartIcon(..) | Control::Program(..) => None,
     }
 }
@@ -1850,11 +1958,21 @@ fn reset_entry(e: &Entry, s: &mut Settings) {
         Control::Magnify(get, set) => set(s, get(&d)),
         Control::MaximizedBackdrop(get, _) => s.set_dock_maximized_backdrop(get(&d)),
         Control::Pick(get, set, _) => set(s, get(&d)),
+        Control::PickU16(get, set, _) => set(s, get(&d)),
         Control::AppsWhere(get, set) => set(s, get(&d)),
         Control::Search(get, set) => set(s, get(&d)),
         Control::City(get, set) | Control::Apps(get, set) | Control::Calendar(get, set) | Control::Color(get, set) | Control::StartIcon(get, set) | Control::Program(get, set) => {
             set(s, get(&d).to_string())
         }
+        Control::LeftWidth(get, set) => set(s, get(&d)),
+    }
+}
+
+fn left_width_label(width: f32) -> String {
+    if width > 0.0 {
+        format!("{} px", width.round() as u32)
+    } else {
+        t!("Otomatik").to_string()
     }
 }
 
@@ -1951,6 +2069,15 @@ fn volume_step_choices() -> Vec<(u8, String)> {
 
 fn preview_choices() -> Vec<(u8, String)> {
     vec![(80, t!("Küçük").into()), (100, t!("Orta boy").into()), (130, t!("Büyük").into()), (160, t!("Çok büyük").into())]
+}
+
+/// How long the hover preview stays after the pointer leaves the icon or the preview (`Settings::dock_preview_close_ms`, issue 6202).
+fn preview_close_choices() -> Vec<(u16, String)> {
+    let default = rf_win::dock::preview::GRACE_MS as u16;
+    [220u16, 260, 300, 400, 500]
+        .into_iter()
+        .map(|n| (n, if n == default { format!("{n} ms ({})", t!("Varsayılan")) } else { format!("{n} ms") }))
+        .collect()
 }
 
 /// What the style's dropdown writes: one bar while the backdrop is off also picks the merged glass, so the bar shows at once (the
@@ -2196,6 +2323,9 @@ fn live_control(p: &Palette, s: &Settings, e: &Entry) -> AnyElement {
         Control::Pick(get, set, choices) => {
             dropdown(e.id, p, get(s), choices(), set)
         }
+        Control::PickU16(get, set, choices) => {
+            dropdown(e.id, p, get(s), choices(), set)
+        }
         Control::AppsWhere(get, set) => dropdown(e.id, p, get(s), apps_where_choices(), set),
         Control::Search(get, set) => dropdown(e.id, p, get(s), search_choices(), set),
         Control::Color(get, set) => color_picker(p, get(s), set),
@@ -2241,6 +2371,15 @@ fn live_control(p: &Palette, s: &Settings, e: &Entry) -> AnyElement {
                 .gap_2()
                 .child(button(e.id, p, t!("Gözat"), move |_, cx| pick_program(cx, set)))
                 .children(has.then(|| button("dock-program-reset", p, t!("Sıfırla"), move |_, cx| settings::update(cx, |s| set(s, String::new())))))
+                .into_any_element()
+        }
+        Control::LeftWidth(get, set) => {
+            let w = get(s);
+            h_flex()
+                .gap_2()
+                .items_center()
+                .child(inert_value(p, left_width_label(w)))
+                .children((w > 0.0).then(|| button("dock-left-width-reset", p, t!("Sıfırla"), move |_, cx| settings::update(cx, |s| set(s, 0.0)))))
                 .into_any_element()
         }
     }
@@ -2391,9 +2530,11 @@ fn inert_control(p: &Palette, s: &Settings, e: &Entry) -> AnyElement {
         Control::Magnify(get, _) => label(magnify_choices().into_iter().find(|(v, _)| *v == get(s)).map(|(_, l)| l).unwrap_or_default()),
         Control::MaximizedBackdrop(get, _) => label(maximized_backdrop_choices().into_iter().find(|(v, _)| *v == get(s)).map(|(_, l)| l).unwrap_or_default()),
         Control::Pick(get, _, choices) => label(choices().into_iter().find(|(v, _)| *v == get(s)).map(|(_, l)| l).unwrap_or_else(|| get(s).to_string())),
+        Control::PickU16(get, _, choices) => label(choices().into_iter().find(|(v, _)| *v == get(s)).map(|(_, l)| l).unwrap_or_else(|| get(s).to_string())),
         Control::AppsWhere(get, _) => label(apps_where_choices().into_iter().find(|(v, _)| *v == get(s)).map(|(_, l)| l).unwrap_or_default()),
         Control::Search(get, _) => label(search_choices().into_iter().find(|(v, _)| *v == get(s)).map(|(_, l)| l).unwrap_or_default()),
         Control::Color(get, _) => label(rf_win::accent::parse_hex(get(s)).map_or_else(|| t!("Varsayılan").to_string(), rf_win::accent::to_hex)),
+        Control::LeftWidth(get, _) => label(left_width_label(get(s))),
         Control::City(..) | Control::Apps(..) | Control::Calendar(..) | Control::StartIcon(..) | Control::Program(..) => v_flex().into_any_element(),
     }
 }
@@ -2649,15 +2790,15 @@ mod tests {
         assert_eq!(secs, Section::ALL.to_vec(), "an empty section would be a heading with nothing under it");
         // the sections hold what the page promises
         let ids = |sec: Section| g.iter().find(|(s, _)| *s == sec).map(|(_, v)| v.iter().map(|e| e.field).collect::<Vec<_>>()).unwrap();
-        assert_eq!(ids(Section::Dock), ["dock_enabled", "dock_size", "dock_merge_left", "dock_side_tall", "dock_position", "dock_edge_gap", "dock_all_monitors", "dock_apps_where", "dock_pins_main_only", "dock_places_main_only", "dock_open_on_clicked_monitor", "dock_start_main_only", "dock_autohide", "dock_autohide_windows", "dock_autohide_delay", "dock_autohide_slide", "dock_reveal_delay", "dock_autohide_search", "dock_reserve", "dock_fullscreen_ignored_apps", "shell_hide_taskbar", "shell_taskbar_fully_hidden", "dock_minimize_flight", "dock_gap_menu"]);
-        assert_eq!(ids(Section::Look), ["dock_backdrop_always", "dock_maximized_backdrop", "dock_bar_app_theme", "dock_window_titles", "dock_window_title_size", "dock_backdrop_hide_maximized", "dock_corner_radius", "dock_icon_gap", "dock_labels", "dock_text_color", "dock_magnify", "dock_lively", "dock_animation_speed", "dock_start_grow", "dock_lock_icons", "dock_thin_when_maximized", "dock_keep_thin_on_hover", "dock_thin_when_idle", "dock_compact_when_thin", "dock_middle_low"]);
+        assert_eq!(ids(Section::Dock), ["dock_enabled", "dock_size", "dock_merge_left", "dock_side_tall", "dock_position", "dock_edge_gap", "dock_all_monitors", "dock_apps_where", "dock_pins_main_only", "dock_places_main_only", "dock_open_on_clicked_monitor", "dock_start_main_only", "dock_autohide", "dock_autohide_windows", "dock_autohide_delay", "dock_autohide_slide", "dock_reveal_delay", "dock_autohide_search", "dock_reserve", "dock_fullscreen_ignored_apps", "shell_hide_taskbar", "shell_taskbar_fully_hidden", "dock_minimize_flight", "dock_gap_menu", "dock_gap_click_at_once"]);
+        assert_eq!(ids(Section::Look), ["dock_backdrop_always", "dock_maximized_backdrop", "dock_bar_app_theme", "dock_window_titles", "dock_window_title_size", "dock_backdrop_hide_maximized", "dock_corner_radius", "dock_icon_gap", "dock_labels", "dock_text_color", "dock_windows_font", "dock_active_accent", "dock_magnify", "dock_lively", "dock_animation_speed", "dock_start_grow", "dock_lock_icons", "dock_thin_when_maximized", "dock_keep_thin_on_hover", "dock_thin_when_idle", "dock_compact_when_thin", "dock_middle_low"]);
         assert_eq!(ids(Section::Glass), ["dock_opaque", "dock_opacity", "dock_adaptive_tone", "dock_icon_shadow", "dock_performance"]);
-        assert_eq!(ids(Section::Start), ["dock_apps_left", "dock_left_centre_space", "dock_own_start", "dock_start_icon", "dock_start_logo_round", "dock_start_app_overview", "dock_start_recommended", "dock_start_size", "dock_power_skip_confirmation", "shell_win_key", "dock_win_search", "dock_leave_digits", "dock_search", "dock_search_hypersearch", "dock_weather_city"]);
-        assert_eq!(ids(Section::Apps), ["dock_hyperisland", "dock_hyperisland_lock_keys", "dock_hyperisland_hide_music_fullscreen", "dock_hover_previews", "dock_preview_size", "dock_preview_near", "dock_preview_middle_close", "dock_middle_click_end_task", "dock_app_menu", "dock_middle_click_close", "dock_attention_bounce", "dock_ignore_attention", "dock_app_badges", "dock_pins_left", "dock_running_divider", "dock_all_desktops", "dock_recent_apps", "dock_hide_recycle_bin", "dock_hide_downloads", "dock_show_task_manager", "dock_task_manager_program", "dock_ignored_apps", "dock_scroll_volume", "dock_scroll_volume_step"]);
+        assert_eq!(ids(Section::Start), ["dock_apps_left", "dock_left_centre_space", "dock_left_width", "dock_own_start", "dock_start_icon", "dock_start_logo_round", "dock_start_app_overview", "dock_start_recommended", "dock_start_size", "dock_power_skip_confirmation", "shell_win_key", "dock_win_search", "dock_leave_digits", "dock_search", "dock_search_hypersearch", "dock_weather_city", "dock_weather_colors"]);
+        assert_eq!(ids(Section::Apps), ["dock_hyperisland", "dock_hyperisland_lock_keys", "dock_hyperisland_hide_music_fullscreen", "dock_hover_previews", "dock_preview_size", "dock_preview_close_ms", "dock_preview_near", "dock_preview_controls", "dock_preview_middle_close", "dock_middle_click_end_task", "dock_app_menu", "dock_middle_click_close", "dock_attention_bounce", "dock_ignore_attention", "dock_app_badges", "dock_pins_left", "dock_running_divider", "dock_all_desktops", "dock_recent_apps", "dock_hide_recycle_bin", "dock_hide_downloads", "dock_show_task_manager", "dock_task_manager_program", "dock_ignored_apps", "dock_scroll_volume", "dock_scroll_volume_step"]);
         assert_eq!(ids(Section::AltTab), ["shell_own_switcher", "dock_switcher_hover_selects", "dock_switcher_glass", "dock_switcher_leave_grave"]);
         assert_eq!(ids(Section::Keys), ["dock_leave_win_shift_s", "dock_leave_win_v"]);
         assert_eq!(ids(Section::HyperTask), ["dock_hypertask"]);
-        assert_eq!(ids(Section::Tray), ["shell_tray_host", "dock_tray_all_icons", "dock_tray_compact", "dock_tray_two_rows", "dock_own_control_centre", "dock_monitor_brightness", "dock_volume_preview_sound", "dock_volume_mixer", "dock_volume_right_click_menu", "dock_cc_windows_button", "shell_volume_keys", "dock_own_calendar", "dock_calendar_weeks", "dock_calendar_url", "dock_own_notifications", "dock_clock_seconds", "dock_clock_hide_date", "dock_battery_level", "dock_battery_block", "dock_network_speed", "dock_show_desktop", "dock_language_hint"]);
+        assert_eq!(ids(Section::Tray), ["shell_tray_host", "dock_tray_all_icons", "dock_tray_compact", "dock_tray_two_rows", "dock_tray_chevron_left", "dock_own_control_centre", "dock_monitor_brightness", "dock_volume_preview_sound", "dock_volume_mixer", "dock_volume_right_click_menu", "dock_cc_windows_button", "shell_volume_keys", "dock_hide_volume_popup", "dock_own_calendar", "dock_calendar_weeks", "dock_calendar_url", "dock_own_notifications", "dock_clock_seconds", "dock_clock_hide_date", "dock_battery_level", "dock_battery_block", "dock_network_speed", "dock_show_desktop", "dock_language_hint"]);
     }
 
     /// "Reset to defaults" on a page puts back the settings one sees there: a row that moves to another page takes its reset along.
@@ -2692,19 +2833,27 @@ mod tests {
         for (i, e) in switches.iter().enumerate() {
             let Control::Switch(get, set) = e.control else { unreachable!() };
             for start in [false, true] {
-                // begin from a state where every switch has the same value, flip one, and only that one may differ
+                // begin from a state where every switch has the same value, flip one, and only that one may differ (of the two for a
+                // middle click only one can be on: turning one on turns the other off)
+                const ONE_OF: [&str; 2] = ["dock_middle_click_end_task", "dock_middle_click_close"];
                 let mut s = Settings::default();
                 for o in &switches {
                     if let Control::Switch(_, set_o) = o.control {
                         set_o(&mut s, start);
                     }
                 }
-                set(&mut s, !start);
-                for (j, o) in switches.iter().enumerate() {
-                    let Control::Switch(get_o, _) = o.control else { unreachable!() };
-                    assert_eq!(get_o(&s), if i == j { !start } else { start }, "{} was changed through {}", o.field, e.field);
+                let value = |o: &Entry, s: &Settings| match o.control {
+                    Control::Switch(get_o, _) => get_o(s),
+                    _ => unreachable!(),
+                };
+                let before: Vec<bool> = switches.iter().map(|o| value(o, &s)).collect();
+                assert!(switches.iter().zip(&before).all(|(o, b)| *b == start || ONE_OF.contains(&o.field)));
+                set(&mut s, !before[i]);
+                assert_eq!(get(&s), !before[i], "{}", e.field);
+                for (j, o) in switches.iter().enumerate().filter(|(j, _)| *j != i) {
+                    let pair = get(&s) && ONE_OF.contains(&e.field) && ONE_OF.contains(&o.field);
+                    assert_eq!(value(o, &s), before[j] && !pair, "{} was changed through {}", o.field, e.field);
                 }
-                assert_eq!(get(&s), !start);
             }
         }
     }
@@ -2796,6 +2945,7 @@ mod tests {
             Control::Magnify(get, set) => set(s, magnify_choices().into_iter().map(|(v, _)| v).find(|v| *v != get(s)).unwrap()),
             Control::MaximizedBackdrop(get, set) => set(s, maximized_backdrop_choices().into_iter().map(|(v, _)| v).find(|v| *v != get(s)).unwrap()),
             Control::Pick(get, set, choices) => set(s, choices().into_iter().map(|(v, _)| v).find(|v| *v != get(s)).unwrap()),
+            Control::PickU16(get, set, choices) => set(s, choices().into_iter().map(|(v, _)| v).find(|v| *v != get(s)).unwrap()),
             Control::AppsWhere(get, set) => set(s, apps_where_choices().into_iter().map(|(v, _)| v).find(|v| *v != get(s)).unwrap()),
             Control::Search(get, set) => set(s, search_choices().into_iter().map(|(v, _)| v).find(|v| *v != get(s)).unwrap()),
             Control::Color(get, set) => {
@@ -2821,6 +2971,10 @@ mod tests {
             Control::Program(get, set) => {
                 assert_ne!(get(s), "argus.exe");
                 set(s, "argus.exe".to_string());
+            }
+            Control::LeftWidth(get, set) => {
+                let next = if get(s) > 0.0 { 0.0 } else { 420.0 };
+                set(s, next);
             }
         }
     }

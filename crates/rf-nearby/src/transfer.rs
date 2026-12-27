@@ -33,10 +33,14 @@ const SPEED_FROM_TRANSFER_MIN: u64 = 4 << 20;
 pub fn collect(paths: &[PathBuf]) -> anyhow::Result<(Vec<Item>, Vec<Option<PathBuf>>)> {
     let mut items = Vec::new();
     let mut sources = Vec::new();
+    // (two folders of one name from different places would become one on the other side)
+    let mut used = std::collections::HashSet::new();
     for p in paths {
-        let name = p.file_name().ok_or_else(|| anyhow!("{} has no name", p.display()))?.to_string_lossy().to_string();
+        let own = p.file_name().ok_or_else(|| anyhow!("{} has no name", p.display()))?.to_string_lossy().to_string();
+        let name = std::iter::once(own.clone()).chain((2..).map(|n| numbered(&own, n))).find(|n| used.insert(folded(n))).unwrap_or(own);
         walk(p, &name, &mut items, &mut sources)?;
     }
+    anyhow::ensure!(!items.is_empty() || paths.is_empty(), "there is no file to send");
     Ok((items, sources))
 }
 
@@ -62,9 +66,12 @@ fn walk(path: &Path, rel: &str, items: &mut Vec<Item>, sources: &mut Vec<Option<
             let child_rel = format!("{rel}/{}", c.file_name().to_string_lossy());
             walk(&c.path(), &child_rel, items, sources)?;
         }
-    } else {
+    } else if meta.is_file() {
         items.push(Item { path: rel, size: meta.len(), mode: mode_of(&meta), mtime, ..Default::default() });
         sources.push(Some(path.to_path_buf()));
+    } else {
+        // (reading a pipe waits for a program to write to it, and a socket cannot be opened at all: neither is a file to send)
+        log::info!("nearby: {} is no file; left out", path.display());
     }
     Ok(())
 }
@@ -593,14 +600,29 @@ fn numbered(name: &str, n: u32) -> String {
         Some(i) if i > 0 => (&name[..i], &name[i..]),
         _ => (name, ""),
     };
-    format!("{stem} ({n}){ext}")
+    let end = format!(" ({n}){ext}");
+    format!("{}{end}", cut_name(stem, MAX_NAME.saturating_sub(end.len())))
+}
+
+/// The bytes a name may have (Linux; Windows and the Mac count letters, and never allow fewer).
+const MAX_NAME: usize = 255;
+
+/// The first `bytes` bytes of a name at most, never cut inside a letter.
+fn cut_name(name: &str, bytes: usize) -> &str {
+    let mut end = name.len().min(bytes);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    &name[..end]
 }
 
 fn free_name(dest: &Path, name: &str) -> String {
-    if !dest.join(name).exists() {
+    // (a link that leads nowhere has its name all the same, and the file that arrives would take its place)
+    let free = |name: &str| std::fs::symlink_metadata(dest.join(name)).is_err();
+    if free(name) {
         return name.to_string();
     }
-    (2..).map(|n| numbered(name, n)).find(|n| !dest.join(n).exists()).unwrap_or_else(|| name.to_string())
+    (2..).map(|n| numbered(name, n)).find(|n| free(n)).unwrap_or_else(|| name.to_string())
 }
 
 /// A received file keeps the sender's modification time and, on Unix, its permission bits. Failures are only logged.
@@ -720,6 +742,13 @@ fn staging(dest: &Path, target: &Path) -> PathBuf {
     let mut parts = rel.components();
     let Some(top) = parts.next() else { return part(target) };
     let mut name = top.as_os_str().to_owned();
+    if name.len() + PART.len() > MAX_NAME {
+        // (made shorter there, with a sum of the whole name so that two long ones that begin alike stay two)
+        let whole = name.to_string_lossy().into_owned();
+        let sum = blake3::hash(whole.as_bytes()).to_hex();
+        name = cut_name(&whole, MAX_NAME - PART.len() - 9).into();
+        name.push(format!("~{}", &sum[..8]));
+    }
     name.push(PART);
     let mut p = dest.join(name);
     p.extend(parts);
@@ -987,6 +1016,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn two_folders_of_one_name_stay_two() {
+        let dir = tempfile::tempdir().unwrap();
+        for (folder, file) in [("a/docs", "1.txt"), ("b/docs", "2.txt"), ("c/Docs", "3.txt")] {
+            std::fs::create_dir_all(dir.path().join(folder)).unwrap();
+            std::fs::write(dir.path().join(folder).join(file), b"x").unwrap();
+        }
+        let (items, sources) = collect(&["a/docs", "b/docs", "c/Docs"].map(|p| dir.path().join(p))).unwrap();
+        assert_eq!(items.iter().map(|i| i.path.as_str()).collect::<Vec<_>>(), ["docs/1.txt", "docs (2)/2.txt", "Docs (3)/3.txt"]);
+        assert_eq!(sources[1], Some(dir.path().join("b/docs/2.txt")));
+    }
+
+    #[test]
     fn taken_names_get_a_number_and_folders_keep_their_inside() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a.txt"), b"x").unwrap();
@@ -1002,6 +1043,20 @@ mod tests {
         assert_eq!(t[1], dir.path().join("pics (2)").join("1.jpg"));
         assert_eq!(t[2], dir.path().join("pics (2)").join("sub").join("2.jpg"));
         assert_eq!(t[3], dir.path().join("new.bin"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_socket_in_a_folder_is_left_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("project");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("a.txt"), b"x").unwrap();
+        let _socket = std::os::unix::net::UnixListener::bind(folder.join("s")).unwrap();
+        let (items, sources) = collect(&[folder.clone()]).unwrap();
+        assert_eq!(items.iter().map(|i| i.path.as_str()).collect::<Vec<_>>(), ["project/a.txt"]);
+        assert_eq!(sources, [Some(folder.join("a.txt"))]);
+        assert!(collect(&[folder.join("s")]).is_err(), "nothing to send");
     }
 
     #[test]
@@ -1020,6 +1075,22 @@ mod tests {
         let top = vec![Item { path: "A.txt".into(), ..Default::default() }, Item { path: "a.txt".into(), ..Default::default() }];
         let t = targets(dir.path(), &top);
         assert_eq!(t, vec![dir.path().join("A.txt"), dir.path().join("A (2).txt")]);
+    }
+
+    #[test]
+    fn a_very_long_name_has_room_for_what_is_put_after_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let names = ["a".repeat(255), "a".repeat(254) + "b", "文".repeat(83) + ".txt"];
+        let mut stages = std::collections::HashSet::new();
+        for name in &names {
+            let stage = staging(dir.path(), &dir.path().join(name));
+            assert!(stage.to_string_lossy().ends_with(PART));
+            std::fs::write(&stage, b"x").unwrap();
+            assert!(stages.insert(stage), "{name}");
+            std::fs::write(dir.path().join(name), b"x").unwrap();
+            // the name is taken now: the next one with it gets a number
+            std::fs::write(dir.path().join(free_name(dir.path(), name)), b"y").unwrap();
+        }
     }
 
     #[test]
@@ -1045,5 +1116,13 @@ mod tests {
         assert!(link_stays_inside_of("Top/x/l1", "..", &chain), "the first link itself stays inside");
         assert!(!link_stays_inside_of("Top/x/l1/l2", "../..", &chain), "made through l1");
         assert!(!link_stays_inside_of("Top/X/L1/l2/l3", "a", &chain), "case-variant, deeper");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_that_leads_nowhere_keeps_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink("/nowhere/at/all", dir.path().join("a.txt")).unwrap();
+        assert_eq!(free_name(dir.path(), "a.txt"), "a (2).txt");
     }
 }

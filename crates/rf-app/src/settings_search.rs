@@ -20,6 +20,8 @@ pub(crate) struct Doc {
     pub title: String,
     pub desc: String,
     pub page: String,
+    /// The keys its row shows now, where its texts name another (`settings_keys`, issue 6326).
+    pub keys: String,
 }
 
 /// How a setting was found (design 3.2), the best last so that a greater one sorts first.
@@ -441,6 +443,7 @@ pub(crate) const WORDS: &[(&str, &str)] = &[
     ("Programların tepsi simgeleri Dock'ta", "tray system tray notification area hidden icons tray icons tepsi bildirim alanı gizli simgeler"),
     ("Dock çalışırken Windows görev çubuğunu gizle", "taskbar windows taskbar shows two bars hide taskbar görev çubuğu görev çubuğunu gizle"),
     ("Ses ve medya tuşları rustyfiles'ın açılır penceresini göstersin", "volume keys media keys volume pop up osd ses tuşları medya tuşları"),
+    ("Windows'un ses penceresi açılmasın", "volume pop up volume popup osd hide windows volume volume flyout volume bar hidevolumeosd ses penceresi ses göstergesi gizle"),
     ("Hareketli duvar kâğıtlarıyla çalış (Wallpaper Engine, Lively)", "wallpaper engine lively live wallpaper animated wallpaper interactive wallpaper gif wallpaper rainmeter duplicate icons double icons black desktop fences stardock hareketli duvar kâğıdı çift simge siyah masaüstü"),
     ("rustyfiles masaüstü (duvar kâğıdı ve simgeler)", "duplicate icons double icons black desktop fences çift simge siyah masaüstü"),
     ("Her zaman klasik Windows menüsü", "old context menu classic menu win11 menu windows 10 menu show more options nanazip eski sağ tık klasik menü"),
@@ -459,6 +462,7 @@ pub(crate) const WORDS: &[(&str, &str)] = &[
     ("Arşivleri klasör gibi aç", "winrar 7-zip open zip in archive program zip opens inside arşiv programı"),
     ("Ad çakışmasını pencerenin ortasında sor", "overwrite replace skip keep both prompt popup dialog conflict already exists same name üzerine yaz değiştir atla aynı ad"),
     ("İlerleme nerede görünsün", "status center copy progress progress popup too small progress window kopyalama ilerlemesi"),
+    ("Önizleme kapanma gecikmesi", "hover preview close delay grace timeout linger disappear önizleme kapanma gecikme süre"),
     ("Önizlemede orta tıkla pencereyi kapat", "middle click wheel click close window mouse wheel close orta tık"),
     ("Masaüstünü göster şeridi", "show desktop win+d peek aero peek desktop button masaüstünü göster"),
     ("Küçültülen pencereler Dock'a doğru uçsun", "minimize animation genie fly minimise effect küçültme animasyonu"),
@@ -591,7 +595,7 @@ const PHRASES: &[(&str, &[&str], &str)] = &[
     ("Alt+Tab rustyfiles'ın pencere değiştiricisini açsın", &["disable alt tab", "alt tab small", "turn off rustyfiles alt tab"], "Kapalıyken Windows'un kendi Alt+Tab'ı gelir; Dock çalışmaya devam eder."),
     ("HyperIsland: ses, medya ve aygıtlar için açılan ada (deneysel)", &["media pop up", "volume pop up", "media popup"], ""),
     ("Tüm tepsi simgeleri adada (^ paneli olmadan)", &["tray icons hidden", "icons in ^", "not hidden in the ^"], ""),
-    ("Güncelleme kanalı", &["stayed on the beta", "switching to stable"], "Kararlı'ya dönünce bir sonraki kararlı sürüm çıkana kadar bu sürüm kalır."),
+    ("Güncelleme kanalı", &["stayed on the beta", "switching to stable"], "Kararlı'ya dönünce, bir sonraki kararlı sürüm çıkana kadar şimdiki kanalın güncellemeleri gelmeye devam eder."),
     ("Klasör ağacı", &["drives section missing"], "Klasör ağacı açıkken sürücüler ağacın içindedir."),
     ("Düzenini değiştirdiğiniz klasörler kendi düzenini korur", &["columns come back", "folders first does nothing", "layout resets"], "Düzenini değiştirdiğiniz klasörler kendi düzenini korur."),
     ("Hızlıyken gerçek imleci gizle", &["pointer disappears"], ""),
@@ -733,7 +737,7 @@ fn index(d: &Doc, known: &Known) -> Indexed {
         syn: words_of(&syn_text),
         old,
         fields,
-        desc: words_of(&[&d.desc, desc_en]),
+        desc: words_of(&[&d.desc, desc_en, &d.keys]),
         page: words_of(&[&d.page]),
         phrases,
         switch: known.switches.contains(&d.title),
@@ -1037,7 +1041,7 @@ mod tests {
         let mut seen = HashSet::new();
         let mut add = |title: &str, desc: &str, sub: Sub| {
             if seen.insert(title.to_string()) {
-                out.push(Doc { title: title.into(), desc: desc.into(), page: crate::settings_view::page_words(sub) });
+                out.push(Doc { title: title.into(), desc: desc.into(), page: crate::settings_view::page_words(sub), ..Default::default() });
             }
         };
         for e in crate::dock_page::entries() {

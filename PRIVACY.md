@@ -26,7 +26,11 @@ When one of the connections above is used, that service's own privacy policy app
 ## Uninstalling
 
 rustyfiles is removed with Windows Settings › Apps › Installed apps › rustyfiles › Uninstall (or `scoop uninstall rustyfiles` for the
-Scoop copy). Your settings stay in `%APPDATA%\rustyfiles` until you delete that folder. Anything rustyfiles changed in
+Scoop copy). The Uninstall option in Settings › About on Windows, Linux and macOS keeps preferences by default.
+Use Modify in Windows Installed apps or About in the app to also remove settings, themes, history,
+job records and saved HyperDrive accounts. Windows Uninstall uses Velopack and keeps your roaming preferences.
+Files outside the known profile data and recovery records still needed to restore Windows are left alone. On macOS, files moved to Trash stay there until you empty it.
+Anything rustyfiles changed in
 Windows on your request (default file manager, Open / Save dialogs, the Dock) is given back when you turn it off in Settings.
 
 Questions: open an issue at https://github.com/gelenmedya/rustyfiles/issues.

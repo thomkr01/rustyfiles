@@ -1,4 +1,4 @@
-name: Profile inventory
+name: Profile ownership audit
 on:
   push:
     branches: [codex/check-rebased-uninstall]
@@ -12,6 +12,5 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Identify profile paths in tracked source
-        run: |
-          git grep -nE '(app_dir\(|local_data_dir\(|config_dir\(|data_dir\(|settings::path\(|\.join\("rustyfiles"|[.]join\("[^"]+[.](json|toml|log|db|bin|sqlite|txt)")' -- 'crates/*/src/*.rs' | cut -c1-250
+      - run: |
+          git grep -nE '("jobs"|"dock-pins"|\.join\("(desktop-|shell-|wall|app|hyper|session|.*history)|const \w*(FILE|_DIR|_CACHE|LOG|_NAME)\w*: &str = ".*\.(log|json|toml|txt|bin|dat|db|ics)"|\\rustyfiles\\[a-z-]+[.])' -- 'crates/*/src/*.rs' | cut -c1-190
